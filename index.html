@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: file:; worker-src blob:; connect-src 'none'; media-src blob: data: file:;">
+  <title>무역 회의록 자동 작성기</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page-shell">
+    <!-- 상단: 앱 이름, 메타데이터 입력란, 휘발성 안내 -->
+    <header class="app-header">
+      <div class="header-top">
+        <div class="brand">
+          <h1>무역 회의록 자동 작성기</h1>
+          <p class="subtitle">인터넷 연결·서버 없이 내 브라우저에서 음성을 분석해 단가·수량·납기를 정리합니다.</p>
+        </div>
+        <div class="ephemeral-notice" role="note">
+          <span class="notice-dot" aria-hidden="true"></span>
+          이 창을 닫으면 작업 내용이 사라집니다
+        </div>
+      </div>
+
+      <section class="card meta-card" aria-label="회의 기본 정보">
+        <div class="meta-grid">
+          <label class="field">
+            <span class="field-label">회의명</span>
+            <input type="text" id="meetingTitle" placeholder="예: 2026 SS 의류 발주 단가 협의" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">거래처</span>
+            <input type="text" id="partnerName" placeholder="예: 한빛무역" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">회의일</span>
+            <input type="date" id="meetingDate">
+          </label>
+        </div>
+      </section>
+    </header>
+
+    <!-- 중앙: 음성 입력, 오디오 재생기, 실행 및 상태 안내 -->
+    <main class="main-content">
+      <section class="card input-card" id="inputSection" aria-label="음성 입력 및 변환">
+        <div class="section-head">
+          <h2>1. 회의 녹음 또는 파일 불러오기</h2>
+          <span class="badge-offline">오프라인 한국어 음성 인식 탑재</span>
+        </div>
+
+        <div class="input-controls">
+          <div class="control-group">
+            <button type="button" id="recordBtn" class="btn btn-record">
+              <span class="rec-indicator" aria-hidden="true"></span>
+              <span id="recordBtnLabel">녹음 시작</span>
+            </button>
+            <span id="recordTimer" class="timer-pill" hidden>00:00</span>
+          </div>
+
+          <div class="divider-or" aria-hidden="true">또는</div>
+
+          <div class="control-group">
+            <label for="fileInput" class="btn btn-secondary file-label" id="fileSelectLabel">
+              파일 선택 (MP3 · WAV)
+            </label>
+            <input type="file" id="fileInput" accept=".mp3,.wav,.webm,.ogg,.m4a,audio/mpeg,audio/wav,audio/*" hidden>
+            <span id="audioFileLabel" class="file-meta">선택된 음성이 없습니다</span>
+          </div>
+        </div>
+
+        <div id="playerWrap" class="player-wrap" hidden>
+          <audio id="audioPlayer" controls preload="metadata"></audio>
+          <div class="player-actions">
+            <span id="nowPlayingLabel" class="now-playing"></span>
+            <button type="button" id="generateBtn" class="btn btn-primary">회의록 만들기</button>
+          </div>
+        </div>
+
+        <div id="generatePromptWrap" class="generate-standalone">
+          <button type="button" id="generateBtnStandalone" class="btn btn-primary" disabled>회의록 만들기</button>
+        </div>
+
+        <div id="statusBar" class="status-bar" role="status" aria-live="polite" hidden>
+          <span class="status-badge" id="statusBadge">준비 중</span>
+          <span class="status-text" id="statusText"></span>
+        </div>
+
+        <div id="errorBanner" class="error-banner" role="alert" hidden>
+          <strong class="error-title">오류 안내</strong>
+          <p id="errorMessage" class="error-message"></p>
+        </div>
+      </section>
+
+      <!-- 결과 영역: 왼쪽 받아쓰기 원문 / 오른쪽 편집 가능한 회의록 -->
+      <section class="results-section" id="resultsSection" hidden aria-label="회의록 검토 및 수정">
+        <div class="results-grid">
+          <!-- 결과 왼쪽 -->
+          <div class="card transcript-card">
+            <div class="section-head">
+              <h2>2. 받아쓰기 원문</h2>
+              <span class="helper-text">문장을 누르면 해당 구간부터 원음을 재생합니다</span>
+            </div>
+            <div id="transcriptList" class="transcript-list"></div>
+          </div>
+
+          <!-- 결과 오른쪽 -->
+          <div class="card minutes-card">
+            <div class="section-head">
+              <h2>3. 거래 조건 및 합의 사항</h2>
+              <button type="button" id="addRowBtn" class="btn btn-ghost btn-sm">+ 품목 행 추가</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="conditions-table" id="conditionsTable">
+                <thead>
+                  <tr>
+                    <th>품목</th>
+                    <th>단가·통화</th>
+                    <th>수량·단위</th>
+                    <th>납기</th>
+                    <th>합의 상태</th>
+                    <th class="col-actions">근거·삭제</th>
+                  </tr>
+                </thead>
+                <tbody id="conditionsBody"></tbody>
+              </table>
+            </div>
+
+            <div id="evidenceBox" class="evidence-box" hidden>
+              <div class="evidence-head">
+                <strong id="evidenceTitle">선택한 품목의 근거 문장</strong>
+                <button type="button" id="playEvidenceBtn" class="btn btn-ghost btn-xs">▶ 근거 구간 재생</button>
+              </div>
+              <p id="evidenceText" class="evidence-text"></p>
+            </div>
+
+            <div class="notes-grid">
+              <label class="field">
+                <span class="field-label">합의 사항</span>
+                <textarea id="agreedInput" rows="4" placeholder="합의된 거래 조건과 결정 사항을 입력하세요."></textarea>
+              </label>
+              <label class="field">
+                <span class="field-label">추가 확인 사항</span>
+                <textarea id="openInput" rows="4" placeholder="후속 확인이 필요한 조건이나 미결 사항을 입력하세요."></textarea>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 하단: 다운로드 및 초기화 -->
+    <footer class="app-footer">
+      <div class="footer-info" id="footerFeedback" aria-live="polite">
+        최종 수정한 표와 합의·확인 사항만 UTF-8 마크다운 파일로 저장됩니다. (음성과 원문 제외)
+      </div>
+      <div class="footer-actions">
+        <button type="button" id="resetBtn" class="btn btn-ghost">새 회의</button>
+        <button type="button" id="downloadBtn" class="btn btn-primary" disabled>회의록 다운로드</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 새 회의 확인 모달 -->
+  <div id="confirmModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-card">
+      <h3 id="confirmModalTitle">새 회의를 시작할까요?</h3>
+      <p>저장하지 않은 회의 정보, 녹음·업로드 음성, 받아쓰기 원문, 거래 조건 표가 모두 사라집니다.</p>
+      <div class="modal-actions">
+        <button type="button" id="cancelResetBtn" class="btn btn-secondary">취소</button>
+        <button type="button" id="confirmResetBtn" class="btn btn-danger">확인하고 초기화</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 오프라인 실행 엔진 및 한국어 Whisper 모델 (네트워크 요청 없음) -->
+  <script defer src="vendor/ort-wasm-assets.js"></script>
+  <script defer src="models/whisper-part-01.js"></script>
+  <script defer src="models/whisper-part-02.js"></script>
+  <script defer src="models/whisper-part-03.js"></script>
+  <script defer src="models/whisper-part-04.js"></script>
+  <script defer src="models/whisper-part-05.js"></script>
+  <script defer src="models/whisper-part-06.js"></script>
+  <script defer src="models/whisper-part-07.js"></script>
+  <script defer src="models/whisper-part-08.js"></script>
+  <script defer src="models/whisper-part-09.js"></script>
+  <script defer src="models/whisper-part-10.js"></script>
+  <script defer src="models/whisper-part-11.js"></script>
+  <script defer src="models/whisper-part-12.js"></script>
+  <script defer src="models/whisper-part-13.js"></script>
+  <script defer src="models/whisper-part-14.js"></script>
+  <script defer src="models/whisper-part-15.js"></script>
+  <script defer src="models/whisper-part-16.js"></script>
+  <script defer src="models/whisper-part-17.js"></script>
+  <script defer src="models/whisper-part-18.js"></script>
+  <script defer src="models/whisper-part-19.js"></script>
+  <script defer src="models/whisper-part-20.js"></script>
+  <script defer src="models/whisper-part-21.js"></script>
+  <script defer src="models/whisper-part-22.js"></script>
+  <script defer src="models/whisper-part-23.js"></script>
+  <script defer src="models/whisper-part-24.js"></script>
+  <script defer src="models/whisper-part-25.js"></script>
+  <script defer src="models/whisper-part-26.js"></script>
+  <script defer src="vendor/transformers-src.js"></script>
+
+  <!-- 앱 모듈 -->
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/stt.js"></script>
+  <script defer src="js/parser.js"></script>
+  <script defer src="js/markdown.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
